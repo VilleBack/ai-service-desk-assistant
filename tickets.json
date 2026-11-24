@@ -1,0 +1,26 @@
+[
+    {
+        "id": 1001,
+        "issue": "VPN connection not working",
+        "priority": "High",
+        "status": "Open"
+    },
+    {
+        "id": 1002,
+        "issue": "Outlook keeps crashing",
+        "priority": "Medium",
+        "status": "In Progress"
+    },
+    {
+        "id": 1003,
+        "issue": "Laptop won't start",
+        "priority": "High",
+        "status": "Open"
+    },
+    {
+        "id": 1004,
+        "issue": "Mouse not working",
+        "priority": "Low",
+        "status": "Open"
+    }
+]
