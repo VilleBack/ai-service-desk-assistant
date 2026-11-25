@@ -44,7 +44,11 @@ def validate_ticket(ticket):
     for field in required_fields:
         if field not in ticket:
             return False
-    if not isinstance(ticket["id"], int):
+    if (
+        not isinstance(ticket["id"], int)
+        or isinstance(ticket["id"], bool)
+        or ticket["id"] <= 0
+    ):
         return False
 
     if not isinstance(ticket["issue"], str):

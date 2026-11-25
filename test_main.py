@@ -61,6 +61,36 @@ def test_valid_ticket():
 
     assert validate_ticket(ticket) == True
 
+def test_boolean_ticket_id():
+    ticket = {
+        "id": True,
+        "issue": "VPN connection not working",
+        "priority": "High",
+        "status": "Open"
+    }
+
+    assert validate_ticket(ticket) == False
+
+def test_zero_ticket_id():
+    ticket = {
+        "id": 0,
+        "issue": "VPN connection not working",
+        "priority": "High",
+        "status": "Open"
+    }
+
+    assert validate_ticket(ticket) == False
+
+def test_negative_ticket_id():
+    ticket = {
+        "id": -1,
+        "issue": "VPN connection not working",
+        "priority": "High",
+        "status": "Open"
+    }
+
+    assert validate_ticket(ticket) == False
+
 def test_missing_priority():
     ticket = {
         "id": 1001,
