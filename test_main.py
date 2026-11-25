@@ -1,4 +1,11 @@
+import logging
+from pathlib import Path
+
+import pytest
+
+import main
 from main import get_action, get_category, get_priority, validate_ticket
+
 
 def test_high_priority():
     assert get_action("High") == "Escalate immediately"
@@ -8,6 +15,10 @@ def test_medium_priority():
 
 def test_low_priority():
     assert get_action("Low") == "Add to backlog"
+
+def test_unsupported_priority_raises_value_error():
+    with pytest.raises(ValueError, match="Unsupported priority"):
+        get_action("Critical")
 
 def test_network_category():
     assert get_category("VPN connection issue") == "Network"
@@ -163,3 +174,92 @@ def test_invalid_ticket_type():
     ticket = ["id", 1008, "issue", "Mouse not working", "priority", "Low", "status", "Open"]
 
     assert validate_ticket(ticket) == False
+
+
+def test_main_uses_paths_relative_to_module_when_working_directory_changes(
+    tmp_path, monkeypatch, capsys
+):
+    assert main.TICKETS_FILE == main.APP_DIR / "tickets.json"
+    assert main.LOG_FILE == main.APP_DIR / "app.log"
+
+    module_dir = tmp_path / "application"
+    module_dir.mkdir()
+    tickets_file = module_dir / "tickets.json"
+    tickets_file.write_text(
+        '[{"id": 1, "issue": "VPN issue", "priority": "High", "status": "Open"}]',
+        encoding="utf-8",
+    )
+    log_file = module_dir / "app.log"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    logging_config = {}
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setattr(main, "TICKETS_FILE", tickets_file)
+    monkeypatch.setattr(main, "LOG_FILE", log_file)
+    monkeypatch.setattr(
+        main.logging, "basicConfig", lambda **kwargs: logging_config.update(kwargs)
+    )
+
+    main.main()
+
+    assert "Total tickets: 1" in capsys.readouterr().out
+    assert logging_config["filename"] == log_file
+    assert main.APP_DIR == Path(main.__file__).resolve().parent
+
+
+def test_main_stops_after_os_error(tmp_path, monkeypatch, capsys, caplog):
+    monkeypatch.setattr(main, "TICKETS_FILE", tmp_path / "tickets.json")
+    monkeypatch.setattr(main.logging, "basicConfig", lambda **kwargs: None)
+
+    def raise_os_error(self, *args, **kwargs):
+        raise OSError("read failure")
+
+    monkeypatch.setattr(Path, "open", raise_os_error)
+
+    main.main()
+
+    output = capsys.readouterr().out
+    assert "Unable to read tickets.json" in output
+    assert "Ticket Summary" not in output
+    assert "Unable to read tickets.json" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("file_contents", "expected_error"),
+    [
+        (b"\xff", "not valid UTF-8"),
+        (b"{", "Invalid JSON format"),
+    ],
+)
+def test_main_stops_after_decode_or_json_error(
+    tmp_path, monkeypatch, capsys, file_contents, expected_error
+):
+    tickets_file = tmp_path / "tickets.json"
+    tickets_file.write_bytes(file_contents)
+    monkeypatch.setattr(main, "TICKETS_FILE", tickets_file)
+    monkeypatch.setattr(main.logging, "basicConfig", lambda **kwargs: None)
+
+    main.main()
+
+    output = capsys.readouterr().out
+    assert expected_error in output
+    assert "Ticket Summary" not in output
+
+
+def test_invalid_ticket_warning_does_not_log_ticket_contents(
+    tmp_path, monkeypatch, caplog
+):
+    tickets_file = tmp_path / "tickets.json"
+    tickets_file.write_text(
+        '[{"id": 1, "issue": "sensitive issue details", '
+        '"priority": "Invalid", "status": "Open"}]',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main, "TICKETS_FILE", tickets_file)
+    monkeypatch.setattr(main.logging, "basicConfig", lambda **kwargs: None)
+
+    with caplog.at_level(logging.WARNING):
+        main.main()
+
+    assert "Invalid ticket skipped at position 1" in caplog.text
+    assert "sensitive issue details" not in caplog.text

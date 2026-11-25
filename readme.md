@@ -13,7 +13,7 @@ The goal of this project is to compare traditional rule-based automation with ge
 - Ticket validation and error handling
 - Logging and priority mismatch detection
 - Ticket statistics and metrics
-- 26 automated tests using pytest
+- 35 automated tests using pytest
 
 ## Technologies
 

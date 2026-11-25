@@ -1,13 +1,19 @@
 import json
 import logging
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parent
+TICKETS_FILE = APP_DIR / "tickets.json"
+LOG_FILE = APP_DIR / "app.log"
 
 def get_action(priority):
     if priority == "High":
         return "Escalate immediately"
     elif priority == "Medium":
         return "Assign to support team"
-    else:
+    elif priority == "Low":
         return "Add to backlog"
+    raise ValueError(f"Unsupported priority: {priority}")
 
 def get_category(issue):
     issue = issue.lower()
@@ -110,23 +116,31 @@ def display_summary(tickets):
 
 def main():
     logging.basicConfig(
-    filename="app.log",
-    level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s"
-)
-
-    tickets = []
+        filename=LOG_FILE,
+        level=logging.INFO,
+        format="%(asctime)s - %(levelname)s - %(message)s"
+    )
 
     try:
-        with open("tickets.json", "r", encoding="utf-8") as file:
+        with TICKETS_FILE.open("r", encoding="utf-8") as file:
             tickets = json.load(file)
             logging.info("Tickets loaded successfully")
     except FileNotFoundError:
         print("Error: tickets.json file not found")
         logging.error("tickets.json file not found")
+        return
+    except OSError as error:
+        print("Error: Unable to read tickets.json")
+        logging.error("Unable to read tickets.json: %s", error)
+        return
+    except UnicodeDecodeError:
+        print("Error: tickets.json is not valid UTF-8")
+        logging.error("tickets.json is not valid UTF-8")
+        return
     except json.JSONDecodeError:
         print("Error: Invalid JSON format")
         logging.error("Invalid JSON format")
+        return
 
     if not isinstance(tickets, list):
         print("Error: Expected a list of tickets")
@@ -135,12 +149,12 @@ def main():
     
     valid_tickets = []
 
-    for ticket in tickets:
+    for position, ticket in enumerate(tickets, start=1):
         if validate_ticket(ticket):
             valid_tickets.append(ticket)
             display_ticket(ticket)
         else:
-            logging.warning(f"Invalid ticket skipped: {ticket}")
+            logging.warning("Invalid ticket skipped at position %s", position)
     
     display_summary(valid_tickets)
 
