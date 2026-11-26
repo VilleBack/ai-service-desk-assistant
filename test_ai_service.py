@@ -1,0 +1,161 @@
+import json
+import logging
+
+import pytest
+
+import ai_service
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"category": "Hardware", "priority": "High"},
+        {"category": "Network", "priority": "Low"},
+    ],
+)
+def test_validate_ai_response_accepts_valid_responses(response):
+    assert ai_service.validate_ai_response(response)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        None,
+        [],
+        {"priority": "High"},
+        {"category": "Hardware"},
+        {"category": "Invalid", "priority": "High"},
+        {"category": "Hardware", "priority": "Critical"},
+        {"category": 1, "priority": "High"},
+        {"category": "Hardware", "priority": None},
+    ],
+)
+def test_validate_ai_response_rejects_invalid_responses(response):
+    assert not ai_service.validate_ai_response(response)
+
+
+def test_analyze_ticket_returns_validated_response(monkeypatch):
+    api_key = "test-api-key"
+    issue = "Laptop will not start"
+    response_text = json.dumps(
+        {"category": "Hardware", "priority": "High", "extra": "ignored"}
+    )
+    calls = {}
+
+    def fake_load_dotenv(dotenv_path):
+        calls["dotenv_path"] = dotenv_path
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            calls["request"] = kwargs
+
+            class Response:
+                text = response_text
+
+            return Response()
+
+    class FakeClient:
+        def __init__(self, api_key):
+            calls["api_key"] = api_key
+            self.models = FakeModels()
+
+    monkeypatch.setattr(ai_service, "load_dotenv", fake_load_dotenv)
+    monkeypatch.setattr(ai_service, "genai", type("FakeGenai", (), {"Client": FakeClient}))
+    monkeypatch.setenv("GEMINI_API_KEY", api_key)
+
+    result = ai_service.analyze_ticket(issue)
+
+    assert result == {"category": "Hardware", "priority": "High"}
+    assert calls["dotenv_path"] == ai_service.PROJECT_DIR / ".env"
+    assert calls["api_key"] == api_key
+    assert calls["request"]["model"] == "gemini-3.5-flash-lite"
+    assert calls["request"]["config"]["response_schema"] == ai_service.RESPONSE_SCHEMA
+    assert issue in calls["request"]["contents"]
+
+
+def test_analyze_ticket_returns_none_when_api_key_is_missing(monkeypatch, caplog):
+    client_called = False
+
+    def unexpected_client_call(**kwargs):
+        nonlocal client_called
+        client_called = True
+        raise AssertionError("Gemini client should not be created without an API key")
+
+    monkeypatch.setattr(ai_service, "load_dotenv", lambda dotenv_path: None)
+    monkeypatch.setattr(
+        ai_service, "genai", type("FakeGenai", (), {"Client": unexpected_client_call})
+    )
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    with caplog.at_level(logging.WARNING):
+        result = ai_service.analyze_ticket("Laptop will not start")
+
+    assert result is None
+    assert not client_called
+    assert "API key is not configured" in caplog.text
+
+
+def test_analyze_ticket_returns_none_when_api_request_fails(
+    monkeypatch, caplog
+):
+    api_key = "test-api-key"
+
+    def fail_client(api_key):
+        raise RuntimeError(f"request failed with {api_key}")
+
+    monkeypatch.setattr(ai_service, "load_dotenv", lambda dotenv_path: None)
+    monkeypatch.setattr(ai_service, "genai", type("FakeGenai", (), {"Client": fail_client}))
+    monkeypatch.setenv("GEMINI_API_KEY", api_key)
+
+    with caplog.at_level(logging.ERROR):
+        result = ai_service.analyze_ticket("Sensitive ticket description")
+
+    assert result is None
+    assert "Gemini API request failed" in caplog.text
+    assert api_key not in caplog.text
+    assert "Sensitive ticket description" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "response_text",
+    [
+        "not JSON",
+        '{"category": "Hardware", "priority": "Critical"}',
+        '{"category": "Hardware"}',
+    ],
+)
+def test_analyze_ticket_returns_none_for_invalid_ai_response(
+    monkeypatch, caplog, response_text
+):
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            return type("Response", (), {"text": response_text})()
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.models = FakeModels()
+
+    monkeypatch.setattr(ai_service, "load_dotenv", lambda dotenv_path: None)
+    monkeypatch.setattr(ai_service, "genai", type("FakeGenai", (), {"Client": FakeClient}))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
+
+    with caplog.at_level(logging.WARNING):
+        result = ai_service.analyze_ticket("Laptop will not start")
+
+    assert result is None
+    assert response_text not in caplog.text
+
+
+def test_analyze_ticket_rejects_empty_issue_without_calling_api(monkeypatch):
+    client_called = False
+
+    def unexpected_client_call(**kwargs):
+        nonlocal client_called
+        client_called = True
+
+    monkeypatch.setattr(
+        ai_service, "genai", type("FakeGenai", (), {"Client": unexpected_client_call})
+    )
+
+    assert ai_service.analyze_ticket("  ") is None
+    assert not client_called
