@@ -7,6 +7,14 @@ import main
 from main import get_action, get_category, get_priority, validate_ticket
 
 
+@pytest.fixture
+def tickets_file(tmp_path, monkeypatch):
+    path = tmp_path / "tickets.json"
+    monkeypatch.setattr(main, "TICKETS_FILE", path)
+    monkeypatch.setattr(main.logging, "basicConfig", lambda **kwargs: None)
+    return path
+
+
 def test_high_priority():
     assert get_action("High") == "Escalate immediately"
 
@@ -263,3 +271,164 @@ def test_invalid_ticket_warning_does_not_log_ticket_contents(
 
     assert "Invalid ticket skipped at position 1" in caplog.text
     assert "sensitive issue details" not in caplog.text
+
+
+def test_default_mode_preserves_rule_based_output_and_skips_ai(
+    tickets_file, monkeypatch, capsys
+):
+    tickets_file.write_text(
+        '[{"id": 1, "issue": "VPN connection is slow", '
+        '"priority": "Medium", "status": "Open"}]',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        main,
+        "analyze_ticket",
+        lambda issue: pytest.fail("AI analysis should not run in default mode"),
+    )
+    monkeypatch.setattr("sys.argv", ["main.py", "--ai"])
+
+    main.main()
+
+    assert capsys.readouterr().out == (
+        "Ticket ID: 1\n"
+        "Issue: VPN connection is slow\n"
+        "Priority: Medium\n"
+        "Suggested Priority: Medium\n"
+        "Category: Network\n"
+        "Action: Assign to support team\n"
+        "-------------------------\n"
+        "--- Ticket Summary ---\n"
+        "Total tickets: 1\n"
+        "High priority: 0\n"
+        "Medium priority: 1\n"
+        "Low priority: 0\n"
+        "Priority mismatches: 0\n"
+        "Mismatch rate: 0.0%\n"
+        "----------------------\n"
+    )
+
+
+def test_ai_success_uses_ai_priority_for_recommended_action(
+    tickets_file, monkeypatch, capsys
+):
+    tickets_file.write_text(
+        '[{"id": 1, "issue": "VPN connection is slow", '
+        '"priority": "Low", "status": "Open"}]',
+        encoding="utf-8",
+    )
+    calls = []
+
+    def fake_analyze_ticket(issue):
+        calls.append(issue)
+        return {"category": "Software", "priority": "High"}
+
+    monkeypatch.setattr(main, "analyze_ticket", fake_analyze_ticket)
+
+    main.main(ai_mode=True)
+
+    output = capsys.readouterr().out
+    assert calls == ["VPN connection is slow"]
+    assert "Priority: Low" in output
+    assert "Rule-based Category: Network" in output
+    assert "Rule-based Suggested Priority: Medium" in output
+    assert "AI Category: Software" in output
+    assert "AI Suggested Priority: High" in output
+    assert "Analysis Source: AI" in output
+    assert "AI and rule-based results disagree: Yes" in output
+    assert "Final Category: Software" in output
+    assert "Final Suggested Priority: High" in output
+    assert "Recommended Action: Escalate immediately" in output
+
+
+def test_ai_fallback_is_labeled_and_does_not_log_ticket_details(
+    tickets_file, monkeypatch, capsys, caplog
+):
+    issue = "Sensitive issue details"
+    tickets_file.write_text(
+        '[{"id": 1, "issue": "Sensitive issue details", '
+        '"priority": "High", "status": "Open"}]',
+        encoding="utf-8",
+    )
+    calls = []
+    monkeypatch.setattr(
+        main, "analyze_ticket", lambda ticket_issue: calls.append(ticket_issue)
+    )
+
+    with caplog.at_level(logging.WARNING):
+        main.main(ai_mode=True)
+
+    output = capsys.readouterr().out
+    assert calls == [issue]
+    assert "AI Category: Unavailable" in output
+    assert "AI Suggested Priority: Unavailable" in output
+    assert "Analysis Source: Rule-based fallback" in output
+    assert "AI and rule-based results disagree: Not applicable" in output
+    assert "Final Category: Other" in output
+    assert "Final Suggested Priority: Medium" in output
+    assert "Recommended Action: Assign to support team" in output
+    assert "AI analysis unavailable; using rule-based fallback" in caplog.text
+    assert issue not in caplog.text
+
+
+def test_ai_mode_skips_invalid_tickets(tickets_file, monkeypatch, caplog):
+    tickets_file.write_text(
+        '[{"id": 1, "issue": "Sensitive issue details", '
+        '"priority": "Invalid", "status": "Open"}]',
+        encoding="utf-8",
+    )
+    calls = []
+    monkeypatch.setattr(
+        main, "analyze_ticket", lambda issue: calls.append(issue)
+    )
+
+    with caplog.at_level(logging.WARNING):
+        main.main(ai_mode=True)
+
+    assert calls == []
+    assert "Invalid ticket skipped at position 1" in caplog.text
+    assert "Sensitive issue details" not in caplog.text
+
+
+def test_ai_summary_counts_only_successes_and_successful_disagreements(
+    tickets_file, monkeypatch, capsys
+):
+    tickets_file.write_text(
+        '[{"id": 1, "issue": "VPN connection is slow", '
+        '"priority": "Medium", "status": "Open"}, '
+        '{"id": 2, "issue": "Mouse not working", '
+        '"priority": "Low", "status": "Open"}, '
+        '{"id": 3, "issue": "Outlook keeps crashing", '
+        '"priority": "Medium", "status": "Open"}]',
+        encoding="utf-8",
+    )
+    results = iter(
+        [
+            {"category": "Network", "priority": "High"},
+            {"category": "Hardware", "priority": "Low"},
+            None,
+        ]
+    )
+    calls = []
+
+    def fake_analyze_ticket(issue):
+        calls.append(issue)
+        return next(results)
+
+    monkeypatch.setattr(main, "analyze_ticket", fake_analyze_ticket)
+
+    main.main(ai_mode=True)
+
+    output = capsys.readouterr().out
+    assert len(calls) == 3
+    assert "Successful AI analyses: 2" in output
+    assert "Rule-based fallbacks: 1" in output
+    assert "Disagreements among successful AI analyses: 1" in output
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected_ai_mode"),
+    [([], False), (["--ai"], True)],
+)
+def test_cli_argument_handling(arguments, expected_ai_mode):
+    assert main.parse_args(arguments).ai is expected_ai_mode

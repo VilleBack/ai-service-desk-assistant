@@ -1,6 +1,9 @@
+import argparse
 import json
 import logging
 from pathlib import Path
+
+from ai_service import analyze_ticket
 
 APP_DIR = Path(__file__).resolve().parent
 TICKETS_FILE = APP_DIR / "tickets.json"
@@ -71,21 +74,59 @@ def validate_ticket(ticket):
 
     return True
 
-def display_ticket(ticket):
+def display_ticket(ticket, ai_mode=False):
     print(f'Ticket ID: {ticket["id"]}')
     print(f'Issue: {ticket["issue"]}')
     print(f'Priority: {ticket["priority"]}')
     suggested_priority = get_priority(ticket["issue"])
-    print(f'Suggested Priority: {suggested_priority}')
     if suggested_priority != ticket["priority"]:
         logging.warning(f'Ticket {ticket["id"]}: Original priority {ticket["priority"]}, suggested priority {suggested_priority}')
     category = get_category(ticket["issue"])
-    print(f'Category: {category}')
-    action = get_action(ticket["priority"])
-    print(f'Action: {action}')
-    print('-------------------------')
 
-def display_summary(tickets):
+    if not ai_mode:
+        print(f'Suggested Priority: {suggested_priority}')
+        print(f'Category: {category}')
+        action = get_action(ticket["priority"])
+        print(f'Action: {action}')
+        print('-------------------------')
+        return None
+
+    print(f'Rule-based Category: {category}')
+    print(f'Rule-based Suggested Priority: {suggested_priority}')
+    ai_result = analyze_ticket(ticket["issue"])
+    if ai_result is None:
+        logging.warning("AI analysis unavailable; using rule-based fallback")
+        print('AI Category: Unavailable')
+        print('AI Suggested Priority: Unavailable')
+        print('Analysis Source: Rule-based fallback')
+        print('AI and rule-based results disagree: Not applicable')
+        final_category = category
+        final_priority = suggested_priority
+        analysis_succeeded = False
+        disagrees = False
+    else:
+        ai_category = ai_result["category"]
+        ai_priority = ai_result["priority"]
+        disagrees = (
+            ai_category != category or ai_priority != suggested_priority
+        )
+        print(f'AI Category: {ai_category}')
+        print(f'AI Suggested Priority: {ai_priority}')
+        print('Analysis Source: AI')
+        print(f'AI and rule-based results disagree: {"Yes" if disagrees else "No"}')
+        final_category = ai_category
+        final_priority = ai_priority
+        analysis_succeeded = True
+
+    print(f'Final Category: {final_category}')
+    print(f'Final Suggested Priority: {final_priority}')
+    action = get_action(final_priority)
+    print(f'Recommended Action: {action}')
+    print('-------------------------')
+    return analysis_succeeded, disagrees
+
+
+def display_summary(tickets, ai_metrics=None):
     high_count = 0
     medium_count = 0
     low_count = 0
@@ -112,9 +153,17 @@ def display_summary(tickets):
     print(f'Low priority: {low_count}')
     print(f'Priority mismatches: {mismatch_count}')
     print(f'Mismatch rate: {rate:.1f}%')
+    if ai_metrics is not None:
+        print(f'Successful AI analyses: {ai_metrics["successful"]}')
+        print(f'Rule-based fallbacks: {ai_metrics["fallback"]}')
+        print(
+            'Disagreements among successful AI analyses: '
+            f'{ai_metrics["disagreements"]}'
+        )
     print('----------------------')
 
-def main():
+
+def main(ai_mode=False):
     logging.basicConfig(
         filename=LOG_FILE,
         level=logging.INFO,
@@ -148,18 +197,37 @@ def main():
         return
     
     valid_tickets = []
+    ai_metrics = {"successful": 0, "fallback": 0, "disagreements": 0}
 
     for position, ticket in enumerate(tickets, start=1):
         if validate_ticket(ticket):
             valid_tickets.append(ticket)
-            display_ticket(ticket)
+            result = display_ticket(ticket, ai_mode=ai_mode)
+            if ai_mode:
+                analysis_succeeded, disagrees = result
+                if analysis_succeeded:
+                    ai_metrics["successful"] += 1
+                    if disagrees:
+                        ai_metrics["disagreements"] += 1
+                else:
+                    ai_metrics["fallback"] += 1
         else:
             logging.warning("Invalid ticket skipped at position %s", position)
     
-    display_summary(valid_tickets)
+    display_summary(valid_tickets, ai_metrics if ai_mode else None)
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Analyze service desk tickets")
+    parser.add_argument(
+        "--ai",
+        action="store_true",
+        help="include Gemini AI analysis",
+    )
+    return parser.parse_args(argv)
 
 if __name__ == "__main__":
-    main()
+    main(ai_mode=parse_args().ai)
     
     
    
