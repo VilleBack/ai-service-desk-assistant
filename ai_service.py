@@ -95,8 +95,18 @@ Your response should be a JSON object containing the keys category and priority"
             },
             contents=prompt,
         )
-    except Exception:
-        logger.error("Gemini API request failed")
+    except Exception as error:
+        status_code = getattr(error, "code", None)
+        if isinstance(status_code, int) and not isinstance(status_code, bool):
+            logger.error(
+                "Gemini API request failed with HTTP status code %s",
+                status_code,
+            )
+        else:
+            logger.error(
+                "Gemini API request failed with exception type %s",
+                type(error).__name__,
+            )
         return None
 
     try:

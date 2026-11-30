@@ -2,6 +2,7 @@ import json
 import logging
 
 import pytest
+from google.genai import errors as genai_errors
 
 import ai_service
 
@@ -98,22 +99,81 @@ def test_analyze_ticket_returns_none_when_api_key_is_missing(monkeypatch, caplog
 def test_analyze_ticket_returns_none_when_api_request_fails(
     monkeypatch, caplog
 ):
-    api_key = "test-api-key"
+    api_key = "PRIVATE_API_KEY"
+    issue = "PRIVATE_TICKET_CONTENT"
+    exception_message = (
+        f"request failed with {api_key}, {issue}, private prompt, and request headers"
+    )
 
-    def fail_client(api_key):
-        raise RuntimeError(f"request failed with {api_key}")
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            raise RuntimeError(exception_message)
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.models = FakeModels()
 
     monkeypatch.setattr(ai_service, "load_dotenv", lambda dotenv_path: None)
-    monkeypatch.setattr(ai_service, "genai", type("FakeGenai", (), {"Client": fail_client}))
+    monkeypatch.setattr(
+        ai_service, "genai", type("FakeGenai", (), {"Client": FakeClient})
+    )
     monkeypatch.setenv("GEMINI_API_KEY", api_key)
 
     with caplog.at_level(logging.ERROR):
-        result = ai_service.analyze_ticket("Sensitive ticket description")
+        result = ai_service.analyze_ticket(issue)
 
     assert result is None
-    assert "Gemini API request failed" in caplog.text
+    assert "exception type RuntimeError" in caplog.text
+    assert exception_message not in caplog.text
     assert api_key not in caplog.text
-    assert "Sensitive ticket description" not in caplog.text
+    assert issue not in caplog.text
+    assert "private prompt" not in caplog.text
+    assert "request headers" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("status_code", "error_type"),
+    [
+        (429, genai_errors.ClientError),
+        (503, genai_errors.ServerError),
+    ],
+)
+def test_analyze_ticket_logs_http_status_without_sensitive_details(
+    monkeypatch, caplog, status_code, error_type
+):
+    api_key = "PRIVATE_API_KEY"
+    issue = "PRIVATE_TICKET_CONTENT"
+    exception_message = (
+        f"{api_key}; {issue}; private prompt; response body; request headers"
+    )
+    api_error = error_type(
+        status_code,
+        {"message": exception_message, "status": "PRIVATE_ERROR_DETAILS"},
+    )
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            raise api_error
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.models = FakeModels()
+
+    monkeypatch.setattr(ai_service, "load_dotenv", lambda dotenv_path: None)
+    monkeypatch.setattr(
+        ai_service, "genai", type("FakeGenai", (), {"Client": FakeClient})
+    )
+    monkeypatch.setenv("GEMINI_API_KEY", api_key)
+
+    with caplog.at_level(logging.ERROR):
+        result = ai_service.analyze_ticket(issue)
+
+    assert result is None
+    assert f"HTTP status code {status_code}" in caplog.text
+    assert exception_message not in caplog.text
+    assert "PRIVATE_API_KEY" not in caplog.text
+    assert "PRIVATE_TICKET_CONTENT" not in caplog.text
+    assert "PRIVATE_ERROR_DETAILS" not in caplog.text
 
 
 @pytest.mark.parametrize(
