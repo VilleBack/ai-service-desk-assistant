@@ -66,24 +66,25 @@ def analyze_ticket(issue):
     prompt = f"""Act as an IT service desk assistant and analyse the support ticket.
 Ticket: {issue}
 
-Analyse these 2 things:
-Category
-Priority
+Determine the category and priority using these definitions.
 
-Constraints:
+Categories:
+- Network: Network connectivity, VPN, Wi-Fi and network communication issues.
+- Software: Application functionality, software errors and application performance issues.
+- Hardware: Physical computer equipment, components and peripheral issues.
+- Other: Account management, authentication, access permissions, administrative requests and issues outside the other categories.
 
-The allowed categories:
-Network
-Software
-Hardware
-Other
+Priorities:
+- High: The employee cannot perform essential work, a critical service is unavailable, or a significant issue prevents multiple users from working.
+- Medium: The issue significantly affects productivity, but work can continue.
+- Low: The issue causes minor inconvenience or has an effective workaround without significant impact on productivity.
 
-The allowed priorities:
-High
-Medium
-Low
+Assess priority based on business impact rather than technical severity alone.
+Consider whether the user can continue working and whether a workaround exists.
+Avoid assigning High priority unless the ticket provides sufficient evidence that
+one of the High priority conditions applies.
 
-Your response should be a JSON object containing the keys category and priority"""
+Return only the required JSON response with the keys category and priority."""
 
     try:
         client = genai.Client(api_key=api_key)
