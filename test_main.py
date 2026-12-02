@@ -1,4 +1,7 @@
 import logging
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -208,7 +211,7 @@ def test_main_uses_paths_relative_to_module_when_working_directory_changes(
         main.logging, "basicConfig", lambda **kwargs: logging_config.update(kwargs)
     )
 
-    main.main()
+    assert main.main() == 0
 
     assert "Total tickets: 1" in capsys.readouterr().out
     assert logging_config["filename"] == log_file
@@ -224,12 +227,26 @@ def test_main_stops_after_os_error(tmp_path, monkeypatch, capsys, caplog):
 
     monkeypatch.setattr(Path, "open", raise_os_error)
 
-    main.main()
+    exit_code = main.main()
 
-    output = capsys.readouterr().out
-    assert "Unable to read tickets.json" in output
-    assert "Ticket Summary" not in output
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "Unable to read tickets.json" in captured.err
+    assert captured.out == ""
     assert "Unable to read tickets.json" in caplog.text
+
+
+def test_main_returns_error_when_tickets_file_is_missing(
+    tickets_file, capsys, caplog
+):
+    with caplog.at_level(logging.ERROR):
+        exit_code = main.main()
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert "tickets.json file not found" in captured.err
+    assert "tickets.json file not found" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -247,11 +264,27 @@ def test_main_stops_after_decode_or_json_error(
     monkeypatch.setattr(main, "TICKETS_FILE", tickets_file)
     monkeypatch.setattr(main.logging, "basicConfig", lambda **kwargs: None)
 
-    main.main()
+    exit_code = main.main()
 
-    output = capsys.readouterr().out
-    assert expected_error in output
-    assert "Ticket Summary" not in output
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert expected_error in captured.err
+    assert captured.out == ""
+
+
+def test_main_returns_error_for_invalid_top_level_json(
+    tickets_file, capsys, caplog
+):
+    tickets_file.write_text('{"ticket": 1}', encoding="utf-8")
+
+    with caplog.at_level(logging.ERROR):
+        exit_code = main.main()
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "Expected a list of tickets" in captured.err
+    assert captured.out == ""
+    assert "Expected a list of tickets" in caplog.text
 
 
 def test_invalid_ticket_warning_does_not_log_ticket_contents(
@@ -267,7 +300,7 @@ def test_invalid_ticket_warning_does_not_log_ticket_contents(
     monkeypatch.setattr(main.logging, "basicConfig", lambda **kwargs: None)
 
     with caplog.at_level(logging.WARNING):
-        main.main()
+        assert main.main() == 0
 
     assert "Invalid ticket skipped at position 1" in caplog.text
     assert "sensitive issue details" not in caplog.text
@@ -288,7 +321,7 @@ def test_default_mode_preserves_rule_based_output_and_skips_ai(
     )
     monkeypatch.setattr("sys.argv", ["main.py", "--ai"])
 
-    main.main()
+    assert main.main() == 0
 
     assert capsys.readouterr().out == (
         "Ticket ID: 1\n"
@@ -325,7 +358,7 @@ def test_ai_success_uses_ai_priority_for_recommended_action(
 
     monkeypatch.setattr(main, "analyze_ticket", fake_analyze_ticket)
 
-    main.main(ai_mode=True)
+    assert main.main(ai_mode=True) == 0
 
     output = capsys.readouterr().out
     assert calls == ["VPN connection is slow"]
@@ -356,7 +389,7 @@ def test_ai_fallback_is_labeled_and_does_not_log_ticket_details(
     )
 
     with caplog.at_level(logging.WARNING):
-        main.main(ai_mode=True)
+        assert main.main(ai_mode=True) == 0
 
     output = capsys.readouterr().out
     assert calls == [issue]
@@ -365,10 +398,68 @@ def test_ai_fallback_is_labeled_and_does_not_log_ticket_details(
     assert "Analysis Source: Rule-based fallback" in output
     assert "AI and rule-based results disagree: Not applicable" in output
     assert "Final Category: Other" in output
-    assert "Final Suggested Priority: Medium" in output
-    assert "Recommended Action: Assign to support team" in output
+    assert "Final Suggested Priority: High" in output
+    assert "Recommended Action: Escalate immediately" in output
     assert "AI analysis unavailable; using rule-based fallback" in caplog.text
+    assert "Ticket 1" in caplog.text
+    assert "Preserving original High priority" in caplog.text
     assert issue not in caplog.text
+
+
+def test_ai_fallback_preserves_high_over_low_rule_suggestion(
+    tickets_file, monkeypatch, capsys, caplog
+):
+    tickets_file.write_text(
+        '[{"id": 2, "issue": "Mouse not working", '
+        '"priority": "High", "status": "Open"}]',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main, "analyze_ticket", lambda issue: None)
+
+    with caplog.at_level(logging.WARNING):
+        assert main.main(ai_mode=True) == 0
+
+    output = capsys.readouterr().out
+    assert "Rule-based Category: Hardware" in output
+    assert "Rule-based Suggested Priority: Low" in output
+    assert "Final Category: Hardware" in output
+    assert "Final Suggested Priority: High" in output
+    assert "Recommended Action: Escalate immediately" in output
+    assert "Ticket 2" in caplog.text
+    assert "Preserving original High priority" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("ticket_priority", "issue", "rule_priority", "expected_action"),
+    [
+        ("Medium", "Mouse not working", "Low", "Add to backlog"),
+        ("Low", "VPN connection is slow", "Medium", "Assign to support team"),
+    ],
+)
+def test_ai_fallback_keeps_rule_priority_for_non_high_original_priority(
+    tickets_file,
+    monkeypatch,
+    capsys,
+    caplog,
+    ticket_priority,
+    issue,
+    rule_priority,
+    expected_action,
+):
+    tickets_file.write_text(
+        f'[{{"id": 3, "issue": "{issue}", '
+        f'"priority": "{ticket_priority}", "status": "Open"}}]',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main, "analyze_ticket", lambda ticket_issue: None)
+
+    assert main.main(ai_mode=True) == 0
+
+    output = capsys.readouterr().out
+    assert f"Rule-based Suggested Priority: {rule_priority}" in output
+    assert f"Final Suggested Priority: {rule_priority}" in output
+    assert f"Recommended Action: {expected_action}" in output
+    assert "Preserving original High priority" not in caplog.text
 
 
 def test_ai_mode_skips_invalid_tickets(tickets_file, monkeypatch, caplog):
@@ -383,7 +474,7 @@ def test_ai_mode_skips_invalid_tickets(tickets_file, monkeypatch, caplog):
     )
 
     with caplog.at_level(logging.WARNING):
-        main.main(ai_mode=True)
+        assert main.main(ai_mode=True) == 0
 
     assert calls == []
     assert "Invalid ticket skipped at position 1" in caplog.text
@@ -417,13 +508,37 @@ def test_ai_summary_counts_only_successes_and_successful_disagreements(
 
     monkeypatch.setattr(main, "analyze_ticket", fake_analyze_ticket)
 
-    main.main(ai_mode=True)
+    assert main.main(ai_mode=True) == 0
 
     output = capsys.readouterr().out
     assert len(calls) == 3
     assert "Successful AI analyses: 2" in output
     assert "Rule-based fallbacks: 1" in output
     assert "Disagreements among successful AI analyses: 1" in output
+
+
+def test_cli_propagates_fatal_error_exit_code(tmp_path):
+    cli_dir = tmp_path / "cli"
+    cli_dir.mkdir()
+    cli_main = cli_dir / "main.py"
+    shutil.copyfile(Path(main.__file__), cli_main)
+    shutil.copyfile(
+        Path(main.__file__).with_name("ai_service.py"),
+        cli_dir / "ai_service.py",
+    )
+    (cli_dir / "tickets.json").write_text("{", encoding="utf-8")
+
+    completed = subprocess.run(
+        [sys.executable, str(cli_main)],
+        cwd=cli_dir,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 1
+    assert "Invalid JSON format" in completed.stderr
+    assert completed.stdout == ""
 
 
 @pytest.mark.parametrize(

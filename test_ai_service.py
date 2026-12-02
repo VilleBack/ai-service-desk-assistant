@@ -1,6 +1,7 @@
 import json
 import logging
 
+import httpx2
 import pytest
 from google.genai import errors as genai_errors
 
@@ -35,6 +36,35 @@ def test_validate_ai_response_rejects_invalid_responses(response):
     assert not ai_service.validate_ai_response(response)
 
 
+def test_get_api_key_uses_existing_environment_variable_without_loading_dotenv(
+    monkeypatch,
+):
+    api_key = "test-api-key"
+
+    def unexpected_load_dotenv(**kwargs):
+        pytest.fail("load_dotenv should not run when the API key is already set")
+
+    monkeypatch.setenv("GEMINI_API_KEY", api_key)
+    monkeypatch.setattr(ai_service, "load_dotenv", unexpected_load_dotenv)
+
+    assert ai_service.get_api_key() == api_key
+
+
+def test_get_api_key_loads_key_from_mocked_dotenv(monkeypatch):
+    api_key = "loaded-test-api-key"
+    calls = {}
+
+    def fake_load_dotenv(dotenv_path):
+        calls["dotenv_path"] = dotenv_path
+        monkeypatch.setenv("GEMINI_API_KEY", api_key)
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(ai_service, "load_dotenv", fake_load_dotenv)
+
+    assert ai_service.get_api_key() == api_key
+    assert calls["dotenv_path"] == ai_service.ENV_FILE
+
+
 def test_analyze_ticket_returns_validated_response(monkeypatch):
     api_key = "test-api-key"
     issue = "Laptop will not start"
@@ -43,8 +73,8 @@ def test_analyze_ticket_returns_validated_response(monkeypatch):
     )
     calls = {}
 
-    def fake_load_dotenv(dotenv_path):
-        calls["dotenv_path"] = dotenv_path
+    def unexpected_load_dotenv(**kwargs):
+        pytest.fail("load_dotenv should not run when the API key is already set")
 
     class FakeModels:
         def generate_content(self, **kwargs):
@@ -56,19 +86,21 @@ def test_analyze_ticket_returns_validated_response(monkeypatch):
             return Response()
 
     class FakeClient:
-        def __init__(self, api_key):
+        def __init__(self, api_key, http_options):
             calls["api_key"] = api_key
+            calls["http_options"] = http_options
             self.models = FakeModels()
 
-    monkeypatch.setattr(ai_service, "load_dotenv", fake_load_dotenv)
+    monkeypatch.setattr(ai_service, "load_dotenv", unexpected_load_dotenv)
     monkeypatch.setattr(ai_service, "genai", type("FakeGenai", (), {"Client": FakeClient}))
     monkeypatch.setenv("GEMINI_API_KEY", api_key)
 
     result = ai_service.analyze_ticket(issue)
 
     assert result == {"category": "Hardware", "priority": "High"}
-    assert calls["dotenv_path"] == ai_service.PROJECT_DIR / ".env"
     assert calls["api_key"] == api_key
+    assert isinstance(calls["http_options"], ai_service.types.HttpOptions)
+    assert calls["http_options"].timeout == ai_service.GEMINI_REQUEST_TIMEOUT_MS
     assert calls["request"]["model"] == "gemini-3.5-flash-lite"
     assert calls["request"]["config"]["response_schema"] == ai_service.RESPONSE_SCHEMA
     assert issue in calls["request"]["contents"]
@@ -96,6 +128,52 @@ def test_analyze_ticket_returns_none_when_api_key_is_missing(monkeypatch, caplog
     assert "API key is not configured" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("load_error", "error_type"),
+    [
+        (
+            PermissionError("PRIVATE_API_KEY PRIVATE_FILE_CONTENT"),
+            "PermissionError",
+        ),
+        (
+            UnicodeDecodeError(
+                "utf-8", b"PRIVATE_FILE_CONTENT", 0, 1, "PRIVATE_FILE_CONTENT"
+            ),
+            "UnicodeDecodeError",
+        ),
+    ],
+)
+def test_analyze_ticket_returns_none_when_configuration_cannot_be_loaded(
+    monkeypatch, caplog, load_error, error_type
+):
+    client_called = False
+
+    def raise_load_error(dotenv_path):
+        assert dotenv_path == ai_service.ENV_FILE
+        raise load_error
+
+    def unexpected_client_call(**kwargs):
+        nonlocal client_called
+        client_called = True
+        raise AssertionError("Gemini client should not be created")
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(ai_service, "load_dotenv", raise_load_error)
+    monkeypatch.setattr(
+        ai_service, "genai", type("FakeGenai", (), {"Client": unexpected_client_call})
+    )
+
+    with caplog.at_level(logging.ERROR):
+        result = ai_service.analyze_ticket("Laptop will not start")
+
+    assert result is None
+    assert not client_called
+    assert f"exception type {error_type}" in caplog.text
+    assert str(load_error) not in caplog.text
+    assert "PRIVATE_API_KEY" not in caplog.text
+    assert "PRIVATE_FILE_CONTENT" not in caplog.text
+
+
 def test_analyze_ticket_returns_none_when_api_request_fails(
     monkeypatch, caplog
 ):
@@ -110,7 +188,7 @@ def test_analyze_ticket_returns_none_when_api_request_fails(
             raise RuntimeError(exception_message)
 
     class FakeClient:
-        def __init__(self, api_key):
+        def __init__(self, api_key, http_options):
             self.models = FakeModels()
 
     monkeypatch.setattr(ai_service, "load_dotenv", lambda dotenv_path: None)
@@ -129,6 +207,38 @@ def test_analyze_ticket_returns_none_when_api_request_fails(
     assert issue not in caplog.text
     assert "private prompt" not in caplog.text
     assert "request headers" not in caplog.text
+
+
+def test_analyze_ticket_returns_none_on_timeout_without_logging_sensitive_details(
+    monkeypatch, caplog
+):
+    api_key = "PRIVATE_API_KEY"
+    issue = "PRIVATE_TICKET_CONTENT"
+    timeout_message = f"timeout with {api_key}, {issue}, and private headers"
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            raise httpx2.TimeoutException(timeout_message)
+
+    class FakeClient:
+        def __init__(self, api_key, http_options):
+            self.models = FakeModels()
+
+    monkeypatch.setattr(ai_service, "load_dotenv", lambda dotenv_path: None)
+    monkeypatch.setattr(
+        ai_service, "genai", type("FakeGenai", (), {"Client": FakeClient})
+    )
+    monkeypatch.setenv("GEMINI_API_KEY", api_key)
+
+    with caplog.at_level(logging.ERROR):
+        result = ai_service.analyze_ticket(issue)
+
+    assert result is None
+    assert "exception type TimeoutException" in caplog.text
+    assert timeout_message not in caplog.text
+    assert api_key not in caplog.text
+    assert issue not in caplog.text
+    assert "private headers" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -156,7 +266,7 @@ def test_analyze_ticket_logs_http_status_without_sensitive_details(
             raise api_error
 
     class FakeClient:
-        def __init__(self, api_key):
+        def __init__(self, api_key, http_options):
             self.models = FakeModels()
 
     monkeypatch.setattr(ai_service, "load_dotenv", lambda dotenv_path: None)
@@ -192,7 +302,7 @@ def test_analyze_ticket_returns_none_for_invalid_ai_response(
             return type("Response", (), {"text": response_text})()
 
     class FakeClient:
-        def __init__(self, api_key):
+        def __init__(self, api_key, http_options):
             self.models = FakeModels()
 
     monkeypatch.setattr(ai_service, "load_dotenv", lambda dotenv_path: None)

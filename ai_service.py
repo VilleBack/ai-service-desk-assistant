@@ -5,10 +5,12 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from google import genai
+from google.genai import types
 
 PROJECT_DIR = Path(__file__).resolve().parent
 ENV_FILE = PROJECT_DIR / ".env"
 MODEL_NAME = "gemini-3.5-flash-lite"
+GEMINI_REQUEST_TIMEOUT_MS = 10_000
 logger = logging.getLogger(__name__)
 
 RESPONSE_SCHEMA = {
@@ -25,6 +27,29 @@ RESPONSE_SCHEMA = {
     },
     "required": ["category", "priority"],
 }
+
+
+def get_api_key():
+    api_key = os.getenv("GEMINI_API_KEY")
+    if api_key:
+        return api_key
+
+    try:
+        load_dotenv(dotenv_path=ENV_FILE)
+    except (OSError, UnicodeDecodeError) as error:
+        logger.error(
+            "Gemini API configuration could not be loaded "
+            "(exception type %s)",
+            type(error).__name__,
+        )
+        return None
+
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        logger.warning("Gemini API key is not configured")
+        return None
+
+    return api_key
 
 
 def validate_ai_response(result):
@@ -57,10 +82,8 @@ def analyze_ticket(issue):
         logger.warning("Ticket analysis skipped because the issue is invalid")
         return None
 
-    load_dotenv(dotenv_path=ENV_FILE)
-    api_key = os.getenv("GEMINI_API_KEY")
+    api_key = get_api_key()
     if not api_key:
-        logger.warning("Gemini API key is not configured")
         return None
 
     prompt = f"""Act as an IT service desk assistant and analyse the support ticket.
@@ -87,7 +110,10 @@ one of the High priority conditions applies.
 Return only the required JSON response with the keys category and priority."""
 
     try:
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=GEMINI_REQUEST_TIMEOUT_MS),
+        )
         response = client.models.generate_content(
             model=MODEL_NAME,
             config={

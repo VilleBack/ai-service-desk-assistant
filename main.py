@@ -1,6 +1,7 @@
 import argparse
 import json
 import logging
+import sys
 from pathlib import Path
 
 from ai_service import analyze_ticket
@@ -102,6 +103,14 @@ def display_ticket(ticket, ai_mode=False):
         print('AI and rule-based results disagree: Not applicable')
         final_category = category
         final_priority = suggested_priority
+        if ticket["priority"] == "High" and suggested_priority != "High":
+            logging.warning(
+                "Ticket %s: Preserving original High priority over lower "
+                "rule-based suggestion %s",
+                ticket["id"],
+                suggested_priority,
+            )
+            final_priority = ticket["priority"]
         analysis_succeeded = False
         disagrees = False
     else:
@@ -163,7 +172,7 @@ def display_summary(tickets, ai_metrics=None):
     print('----------------------')
 
 
-def main(ai_mode=False):
+def main(ai_mode=False) -> int:
     logging.basicConfig(
         filename=LOG_FILE,
         level=logging.INFO,
@@ -175,26 +184,26 @@ def main(ai_mode=False):
             tickets = json.load(file)
             logging.info("Tickets loaded successfully")
     except FileNotFoundError:
-        print("Error: tickets.json file not found")
+        print("Error: tickets.json file not found", file=sys.stderr)
         logging.error("tickets.json file not found")
-        return
+        return 1
     except OSError as error:
-        print("Error: Unable to read tickets.json")
+        print("Error: Unable to read tickets.json", file=sys.stderr)
         logging.error("Unable to read tickets.json: %s", error)
-        return
+        return 1
     except UnicodeDecodeError:
-        print("Error: tickets.json is not valid UTF-8")
+        print("Error: tickets.json is not valid UTF-8", file=sys.stderr)
         logging.error("tickets.json is not valid UTF-8")
-        return
+        return 1
     except json.JSONDecodeError:
-        print("Error: Invalid JSON format")
+        print("Error: Invalid JSON format", file=sys.stderr)
         logging.error("Invalid JSON format")
-        return
+        return 1
 
     if not isinstance(tickets, list):
-        print("Error: Expected a list of tickets")
+        print("Error: Expected a list of tickets", file=sys.stderr)
         logging.error("Expected a list of tickets")
-        return
+        return 1
     
     valid_tickets = []
     ai_metrics = {"successful": 0, "fallback": 0, "disagreements": 0}
@@ -215,6 +224,7 @@ def main(ai_mode=False):
             logging.warning("Invalid ticket skipped at position %s", position)
     
     display_summary(valid_tickets, ai_metrics if ai_mode else None)
+    return 0
 
 
 def parse_args(argv=None):
@@ -227,7 +237,7 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 if __name__ == "__main__":
-    main(ai_mode=parse_args().ai)
+    raise SystemExit(main(ai_mode=parse_args().ai))
     
     
    
