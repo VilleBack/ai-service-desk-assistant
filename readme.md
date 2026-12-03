@@ -49,9 +49,11 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-The API key is optional for rule-based use and automated tests. `get_api_key()` checks the `GEMINI_API_KEY` environment variable first. If it is not set, it loads the project `.env` file. An environment variable therefore takes precedence over a value in `.env`.
+### Optional API key configuration
 
-To use Gemini locally, create `.env` from the safe template only if you do not already have a `.env` file:
+An API key is optional for local or Docker rule-based mode and for automated tests; it is required for live Gemini AI analysis. Without an API key, the main application in AI mode uses rule-based fallback. `get_api_key()` checks the `GEMINI_API_KEY` environment variable first. If it is not set, it loads the project `.env` file. An environment variable therefore takes precedence over a value in `.env`.
+
+For local Python or Docker AI use, create `.env` from the safe template only if you do not already have a `.env` file:
 
 ```powershell
 if (-not (Test-Path .env)) {
@@ -157,13 +159,35 @@ Runtime checks on December 3, 2026 confirmed:
 - A live Gemini application test completed four successful AI analyses, with zero fallbacks, one disagreement with rule-based results, and exit code 0.
 - The final live AI evaluation completed 30 analyses with zero failures and exit code 0; its metrics are shown above.
 
+### Second-computer validation (December 3, 2026)
+
+This validation was performed on a second Windows computer. The repository was cloned from `feature/ai-integration`. The Docker image built successfully in 32 seconds; no local Python environment or locally installed project dependencies were used. All application, test, and evaluation commands in this validation returned exit code 0.
+
+- Rule-based mode processed all four tickets. AI mode without an API key used fallback for all four and preserved ticket 1001's original High priority.
+- The live AI application completed three successful AI analyses and one successful rule-based fallback. The cause of the failed AI request was not established.
+- All 114 automated tests passed in 1.73 seconds. Rule-based evaluation reproduced the existing accuracy results.
+- A separate live AI evaluation with a five-second request delay returned:
+
+  | Metric | Result |
+  | --- | ---: |
+  | Category accuracy | 30/30 (100%) |
+  | Priority accuracy | 25/30 (83.3%) |
+  | Exact-match accuracy | 25/30 (83.3%) |
+  | High priority recall | 10/10 (100%) |
+  | Medium priority recall | 5/10 (50%) |
+  | Low priority recall | 10/10 (100%) |
+  | AI coverage | 30/30 (100%) |
+  | Failed AI analyses | 0 |
+  | Average analysis latency | 2540.754 ms |
+
+This was a separate run; its AI results do not replace the primary final evaluation above.
+
 ## Docker
 
-Docker runs the application in a container without requiring Python, a virtual environment, or locally installed project dependencies.
+Docker runs the application in a container without requiring Python, a virtual environment, or locally installed project dependencies. Rule-based Docker mode does not require an API key.
 
 ### Docker prerequisites
 
-- Install and start [Docker Desktop](https://www.docker.com/products/docker-desktop/).
 - For this Windows setup, use Linux containers with Docker Desktop's WSL 2 backend. WSL 2 is specific to the Windows configuration described here, not a universal Docker requirement.
 - Ensure hardware virtualization is enabled.
 - Check WSL availability in PowerShell:
@@ -172,12 +196,14 @@ Docker runs the application in a container without requiring Python, a virtual e
   wsl --status
   ```
 
-- If WSL is not installed, run the following in an administrator PowerShell, then restart Windows if required:
+- If WSL is not installed, open the Windows Start menu, search for PowerShell, right-click it, and select **Run as administrator**. Run:
 
   ```powershell
   wsl --install --no-distribution
   ```
 
+- Restart Windows if required, then run `wsl --status` again to verify WSL.
+- After completing the WSL prerequisites, install and start [Docker Desktop](https://www.docker.com/products/docker-desktop/) with the WSL 2 backend enabled.
 - Verify Docker installation:
 
   ```powershell
@@ -190,6 +216,8 @@ Build the image:
 ```powershell
 docker build -t ai-service-desk-assistant .
 ```
+
+Before running a Docker AI command, follow the existing [Optional API key configuration](#optional-api-key-configuration) instructions. Pass `.env` at runtime with `--env-file .env`; creating or updating `.env` does not require rebuilding the Docker image.
 
 Run the rule-based application, AI application, or evaluations:
 
