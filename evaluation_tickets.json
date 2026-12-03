@@ -1,0 +1,182 @@
+[
+    {
+        "id": 2001,
+        "issue": "Company email is unavailable for all employees.",
+        "expected_category": "Software",
+        "expected_priority": "High"
+    },
+    {
+        "id": 2002,
+        "issue": "Mouse scroll wheel is not working, but the mouse can otherwise be used.",
+        "expected_category": "Hardware",
+        "expected_priority": "Low"
+    },
+    {
+        "id": 2003,
+        "issue": "Laptop will not start and the employee cannot work.",
+        "expected_category": "Hardware",
+        "expected_priority": "High"
+    },
+    {
+        "id": 2004,
+        "issue": "Outlook crashes occasionally, but email works through the browser.",
+        "expected_category": "Software",
+        "expected_priority": "Low"
+    },
+    {
+        "id": 2005,
+        "issue": "VPN connection is slightly slow, but the employee can complete all daily tasks without significant delays.",
+        "expected_category": "Network",
+        "expected_priority": "Low"
+    },
+    {
+        "id": 2006,
+        "issue": "The office network has been unreachable since this morning, leaving several departments unable to access shared drives or internal applications.",
+        "expected_category": "Network",
+        "expected_priority": "High"
+    },
+    {
+        "id": 2007,
+        "issue": "Remote staff across multiple locations cannot establish a VPN session, so they are unable to reach any company systems needed for today's work.",
+        "expected_category": "Network",
+        "expected_priority": "High"
+    },
+    {
+        "id": 2008,
+        "issue": "Video calls keep freezing and dropping in the main conference room; meetings can continue by phone, but screen sharing and discussion are difficult.",
+        "expected_category": "Network",
+        "expected_priority": "Medium"
+    },
+    {
+        "id": 2009,
+        "issue": "Downloads from the shared file server are taking several minutes instead of seconds, delaying a large report, though other work remains possible.",
+        "expected_category": "Network",
+        "expected_priority": "Medium"
+    },
+    {
+        "id": 2010,
+        "issue": "The connection in the warehouse drops repeatedly for several staff, forcing them to retry inventory updates and slowing order processing.",
+        "expected_category": "Network",
+        "expected_priority": "Medium"
+    },
+    {
+        "id": 2011,
+        "issue": "Wi-Fi is weak at one desk near the far end of the office, but a wired connection is available and works normally.",
+        "expected_category": "Network",
+        "expected_priority": "Low"
+    },
+    {
+        "id": 2012,
+        "issue": "The scheduling application is down for all clinic teams, preventing them from viewing appointments and coordinating today's work.",
+        "expected_category": "Software",
+        "expected_priority": "High"
+    },
+    {
+        "id": 2013,
+        "issue": "After this morning's update, the design program will not launch for anyone in the graphics group, and their current projects are blocked.",
+        "expected_category": "Software",
+        "expected_priority": "High"
+    },
+    {
+        "id": 2014,
+        "issue": "The spreadsheet program freezes when opening a large workbook. Smaller files still work, but preparing the monthly figures is taking much longer.",
+        "expected_category": "Software",
+        "expected_priority": "Medium"
+    },
+    {
+        "id": 2015,
+        "issue": "A recent change has stopped the reporting tool from exporting charts. The data can still be reviewed onscreen, but a client deliverable is delayed.",
+        "expected_category": "Software",
+        "expected_priority": "Medium"
+    },
+    {
+        "id": 2016,
+        "issue": "A reminder banner appears every time the employee opens the calendar, but dismissing it restores normal use and no appointments are affected.",
+        "expected_category": "Software",
+        "expected_priority": "Low"
+    },
+    {
+        "id": 2017,
+        "issue": "The PDF reader changes the default zoom level on some documents. It is easy to adjust manually and does not prevent reviewing files.",
+        "expected_category": "Software",
+        "expected_priority": "Low"
+    },
+    {
+        "id": 2018,
+        "issue": "A desktop workstation shut off unexpectedly and now shows no lights or signs of power. The employee has no other computer available and cannot begin work.",
+        "expected_category": "Hardware",
+        "expected_priority": "High"
+    },
+    {
+        "id": 2019,
+        "issue": "Several loaner laptops are overheating and shutting down during use, leaving the training team unable to run today's scheduled session.",
+        "expected_category": "Hardware",
+        "expected_priority": "High"
+    },
+    {
+        "id": 2020,
+        "issue": "One monitor flickers intermittently. The employee can use the laptop screen, but reviewing large design files is noticeably slower.",
+        "expected_category": "Hardware",
+        "expected_priority": "Medium"
+    },
+    {
+        "id": 2021,
+        "issue": "The laptop battery no longer holds a charge, so the employee must stay near an outlet; work can continue while plugged in.",
+        "expected_category": "Hardware",
+        "expected_priority": "Medium"
+    },
+    {
+        "id": 2022,
+        "issue": "The keyboard's space bar sometimes needs a second press. Typing is still possible, but entering lengthy notes takes extra time.",
+        "expected_category": "Hardware",
+        "expected_priority": "Medium"
+    },
+    {
+        "id": 2023,
+        "issue": "The headset's volume wheel is stiff, but the computer's volume controls work normally.",
+        "expected_category": "Hardware",
+        "expected_priority": "Low"
+    },
+    {
+        "id": 2024,
+        "issue": "The internal staff directory shows an incorrect department extension for an employee, but their direct contact details and daily work are unaffected.",
+        "expected_category": "Other",
+        "expected_priority": "Low"
+    },
+    {
+        "id": 2025,
+        "issue": "A new starter's account has not been activated, and their first-day orientation is underway; they cannot sign in to any work systems.",
+        "expected_category": "Other",
+        "expected_priority": "High"
+    },
+    {
+        "id": 2026,
+        "issue": "The shared access badge system is rejecting every employee badge at the only entrance to the office, preventing staff from entering the building.",
+        "expected_category": "Other",
+        "expected_priority": "High"
+    },
+    {
+        "id": 2027,
+        "issue": "A team member needs access to a shared project folder before a review this afternoon. They can do other tasks, but preparation is stalled until access is granted.",
+        "expected_category": "Other",
+        "expected_priority": "Medium"
+    },
+    {
+        "id": 2028,
+        "issue": "The password reset message for the finance portal never arrives. The employee can use other systems, but cannot complete today's invoice approvals.",
+        "expected_category": "Other",
+        "expected_priority": "Medium"
+    },
+    {
+        "id": 2029,
+        "issue": "A staff member cannot enroll a replacement phone for sign-in verification while away from the office, but can use their managed laptop for all work until they return.",
+        "expected_category": "Other",
+        "expected_priority": "Low"
+    },
+    {
+        "id": 2030,
+        "issue": "Please add the employee to the optional monthly technology newsletter distribution; they can read announcements on the intranet in the meantime.",
+        "expected_category": "Other",
+        "expected_priority": "Low"
+    }
+]
