@@ -5,13 +5,14 @@ import sys
 import time
 from pathlib import Path
 
-from ai_service import analyze_ticket
+from ai_service import analyze_ticket, get_api_key
 from main import get_category, get_priority
 
 
 DATASET_PATH = Path(__file__).resolve().parent / "evaluation_tickets.json"
 ALLOWED_CATEGORIES = {"Network", "Software", "Hardware", "Other"}
 ALLOWED_PRIORITIES = {"High", "Medium", "Low"}
+PRIORITY_LEVELS = ("High", "Medium", "Low")
 
 
 class DatasetError(ValueError):
@@ -114,6 +115,29 @@ def _build_results(tickets, predictions, elapsed_seconds):
     ]
     successful = sum(prediction is not None for prediction in predictions)
     attempted = len(tickets)
+    exact_match_accuracy = calculate_accuracy(
+        list(zip(expected_categories, expected_priorities)),
+        [
+            (prediction["category"], prediction["priority"])
+            if prediction is not None
+            else None
+            for prediction in predictions
+        ],
+    )
+    priority_recall = {}
+    for priority in PRIORITY_LEVELS:
+        total = sum(expected == priority for expected in expected_priorities)
+        correct = sum(
+            ticket["expected_priority"] == priority
+            and prediction is not None
+            and prediction["priority"] == priority
+            for ticket, prediction in zip(tickets, predictions)
+        )
+        priority_recall[priority] = {
+            "correct": correct,
+            "total": total,
+            "percentage": correct / total * 100 if total else None,
+        }
 
     return {
         "predictions": predictions,
@@ -123,6 +147,13 @@ def _build_results(tickets, predictions, elapsed_seconds):
         "priority_accuracy": calculate_accuracy(
             expected_priorities, predicted_priorities
         ),
+        "exact_match_accuracy": exact_match_accuracy,
+        "priority_recall": priority_recall,
+        "ai_coverage": {
+            "successful": successful,
+            "attempted": attempted,
+            "percentage": successful / attempted * 100 if attempted else None,
+        },
         "average_latency_ms": (
             elapsed_seconds / attempted * 1000 if attempted else None
         ),
@@ -180,6 +211,17 @@ def display_results(tickets, results, approach):
     print(f"--- {approach} evaluation ---")
     print(f'Category accuracy: {_format_accuracy(results["category_accuracy"])}')
     print(f'Priority accuracy: {_format_accuracy(results["priority_accuracy"])}')
+    print(
+        "Exact-match accuracy: "
+        f'{_format_accuracy(results["exact_match_accuracy"])}'
+    )
+    print(
+        "Metric denominators: category, priority, and exact-match accuracy use "
+        "valid predictions; priority recall uses all tickets with that expected "
+        "priority."
+    )
+    for priority, metrics in results["priority_recall"].items():
+        print(f"{priority} priority recall: {_format_accuracy(metrics)}")
 
     latency = results["average_latency_ms"]
     if latency is None:
@@ -194,6 +236,16 @@ def display_results(tickets, results, approach):
         print(f"Successful AI responses: {successful} / {attempted}")
         print(f"AI success rate: {success_rate:.1f}%")
         print(f'Failed AI analyses: {results["failed"]}')
+        coverage = results["ai_coverage"]
+        if coverage["percentage"] is None:
+            coverage_display = f'N/A ({coverage["successful"]}/{coverage["attempted"]})'
+        else:
+            coverage_display = (
+                f'{coverage["successful"]}/{coverage["attempted"]} '
+                f'({coverage["percentage"]:.1f}%)'
+            )
+        print(f"AI coverage (valid predictions / attempts): {coverage_display}")
+        print("AI coverage denominator: all attempted AI analyses.")
 
     print("Incorrect predictions:")
     incorrect_count = 0
@@ -268,8 +320,18 @@ def main(argv=None):
     display_results(tickets, rule_results, "Rule-based")
 
     if args.ai:
+        if not get_api_key():
+            print(
+                "Error: AI evaluation requires a configured Gemini API key.",
+                file=sys.stderr,
+            )
+            return 1
+
         ai_results = evaluate_ai(tickets, delay=args.delay)
         display_results(tickets, ai_results, "AI")
+        if ai_results["successful"] == 0:
+            print("Error: All AI analyses failed.", file=sys.stderr)
+            return 1
 
     return 0
 
