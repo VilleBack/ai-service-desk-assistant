@@ -1,7 +1,11 @@
-import os
-from dotenv import load_dotenv
-from google import genai
 import json
+import sys
+
+from google import genai
+from google.genai import types
+
+from ai_service import GEMINI_REQUEST_TIMEOUT_MS, get_api_key
+
 
 def validate_ai_response(result):
     allowed_categories = ["Network", "Software", "Hardware", "Other"]
@@ -14,14 +18,14 @@ def validate_ai_response(result):
         return False
 
     if "priority" not in result:
-        return False    
+        return False
 
     if not isinstance(result["category"], str):
         return False
 
     if not isinstance(result["priority"], str):
         return False
-    
+
     if result["category"] not in allowed_categories:
         return False
 
@@ -30,8 +34,16 @@ def validate_ai_response(result):
 
     return True
 
-issue = "Laptop will not start"
-prompt = f'''Act as an IT service desk assistant and analyse the support ticket.
+
+def main():
+    api_key = get_api_key()
+    if not api_key:
+        print("Error: Gemini API key is not configured.", file=sys.stderr)
+        return 1
+
+    print("API key loaded successfully")
+    issue = "Laptop will not start"
+    prompt = f"""Act as an IT service desk assistant and analyse the support ticket.
 Ticket: {issue}
 
 Analyse these 2 things:
@@ -40,7 +52,7 @@ Priority
 
 Constraints:
 
-The allowed categories: 
+The allowed categories:
 Network
 Software
 Hardware
@@ -51,51 +63,68 @@ High
 Medium
 Low
 
-Your response should be a JSON object containing the keys category and priority'''
+Your response should be a JSON object containing the keys category and priority"""
 
-schema = {
-    "type": "object",
-    "properties": {
-        "category": {
-            "type": "string",
-            "enum": ["Network", "Software", "Hardware", "Other"]
+    schema = {
+        "type": "object",
+        "properties": {
+            "category": {
+                "type": "string",
+                "enum": ["Network", "Software", "Hardware", "Other"],
+            },
+            "priority": {
+                "type": "string",
+                "enum": ["High", "Medium", "Low"],
+            },
         },
-        "priority": {
-            "type": "string",
-            "enum": ["High", "Medium", "Low"]
-        }
-    },
-    "required": ["category", "priority"]
-}
+        "required": ["category", "priority"],
+    }
 
-load_dotenv()
+    try:
+        client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=GEMINI_REQUEST_TIMEOUT_MS),
+        )
+        response = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            config={
+                "response_mime_type": "application/json",
+                "response_schema": schema,
+            },
+            contents=prompt,
+        )
+    except Exception as error:
+        status_code = getattr(error, "code", None)
+        if isinstance(status_code, int) and not isinstance(status_code, bool):
+            print(
+                "Error: Gemini API request failed with HTTP status code "
+                f"{status_code}.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "Error: Gemini API request failed "
+                f"({type(error).__name__}).",
+                file=sys.stderr,
+            )
+        return 1
 
-api_key = os.getenv("GEMINI_API_KEY")
+    try:
+        result = json.loads(response.text)
+    except (AttributeError, TypeError, json.JSONDecodeError):
+        print("Error: Gemini returned invalid JSON.", file=sys.stderr)
+        return 1
 
-if api_key:
-    print("API key loaded successfully")
-    client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        config={
-            "response_mime_type": "application/json",
-            "response_schema": schema
-        },
-        contents=prompt
-    )
-    result = json.loads(response.text)
+    if not validate_ai_response(result):
+        print("Error: Gemini returned an invalid ticket analysis.", file=sys.stderr)
+        return 1
 
-    if validate_ai_response(result) == True:
-        print("AI response validated successfully")
-        print(type(result))
-        print(f"Category: {result['category']}")
-        print(f"Priority: {result['priority']}")
-    else:
-        print("Error: Invalid AI response")
-
-else:
-    print("Error: API key not found")
+    print("AI response validated successfully")
+    print(type(result))
+    print(f"Category: {result['category']}")
+    print(f"Priority: {result['priority']}")
+    return 0
 
 
-
-
+if __name__ == "__main__":
+    raise SystemExit(main())
