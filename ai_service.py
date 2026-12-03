@@ -11,6 +11,7 @@ PROJECT_DIR = Path(__file__).resolve().parent
 ENV_FILE = PROJECT_DIR / ".env"
 MODEL_NAME = "gemini-3.5-flash-lite"
 GEMINI_REQUEST_TIMEOUT_MS = 10_000
+GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/"
 logger = logging.getLogger(__name__)
 
 RESPONSE_SCHEMA = {
@@ -32,11 +33,13 @@ RESPONSE_SCHEMA = {
 def get_api_key():
     api_key = os.getenv("GEMINI_API_KEY")
     if api_key:
+        api_key = api_key.strip()
+    if api_key:
         return api_key
 
     try:
         load_dotenv(dotenv_path=ENV_FILE)
-    except (OSError, UnicodeDecodeError) as error:
+    except (OSError, UnicodeDecodeError, ValueError) as error:
         logger.error(
             "Gemini API configuration could not be loaded "
             "(exception type %s)",
@@ -45,6 +48,8 @@ def get_api_key():
         return None
 
     api_key = os.getenv("GEMINI_API_KEY")
+    if api_key:
+        api_key = api_key.strip()
     if not api_key:
         logger.warning("Gemini API key is not configured")
         return None
@@ -112,7 +117,10 @@ Return only the required JSON response with the keys category and priority."""
     try:
         client = genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=GEMINI_REQUEST_TIMEOUT_MS),
+            http_options=types.HttpOptions(
+                timeout=GEMINI_REQUEST_TIMEOUT_MS,
+                base_url=GEMINI_API_BASE_URL,
+            ),
         )
         response = client.models.generate_content(
             model=MODEL_NAME,

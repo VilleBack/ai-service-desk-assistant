@@ -3,7 +3,7 @@ import sys
 from google import genai
 from google.genai import types
 
-from ai_service import GEMINI_REQUEST_TIMEOUT_MS, get_api_key
+from ai_service import GEMINI_API_BASE_URL, GEMINI_REQUEST_TIMEOUT_MS, get_api_key
 
 
 def main():
@@ -15,7 +15,10 @@ def main():
     try:
         client = genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=GEMINI_REQUEST_TIMEOUT_MS),
+            http_options=types.HttpOptions(
+                timeout=GEMINI_REQUEST_TIMEOUT_MS,
+                base_url=GEMINI_API_BASE_URL,
+            ),
         )
         for model in client.models.list():
             print(model.name)

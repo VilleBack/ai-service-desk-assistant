@@ -44,10 +44,22 @@ def test_get_api_key_uses_existing_environment_variable_without_loading_dotenv(
     def unexpected_load_dotenv(**kwargs):
         pytest.fail("load_dotenv should not run when the API key is already set")
 
-    monkeypatch.setenv("GEMINI_API_KEY", api_key)
+    monkeypatch.setenv("GEMINI_API_KEY", f" \t{api_key}\n ")
     monkeypatch.setattr(ai_service, "load_dotenv", unexpected_load_dotenv)
 
     assert ai_service.get_api_key() == api_key
+
+
+def test_get_api_key_treats_whitespace_environment_value_as_missing(
+    monkeypatch, caplog
+):
+    monkeypatch.setenv("GEMINI_API_KEY", " \t\n ")
+    monkeypatch.setattr(ai_service, "load_dotenv", lambda dotenv_path: None)
+
+    with caplog.at_level(logging.WARNING):
+        assert ai_service.get_api_key() is None
+
+    assert "API key is not configured" in caplog.text
 
 
 def test_get_api_key_loads_key_from_mocked_dotenv(monkeypatch):
@@ -56,13 +68,47 @@ def test_get_api_key_loads_key_from_mocked_dotenv(monkeypatch):
 
     def fake_load_dotenv(dotenv_path):
         calls["dotenv_path"] = dotenv_path
-        monkeypatch.setenv("GEMINI_API_KEY", api_key)
+        monkeypatch.setenv("GEMINI_API_KEY", f" \t{api_key}\n ")
 
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setattr(ai_service, "load_dotenv", fake_load_dotenv)
 
     assert ai_service.get_api_key() == api_key
     assert calls["dotenv_path"] == ai_service.ENV_FILE
+
+
+def test_get_api_key_treats_whitespace_loaded_from_dotenv_as_missing(
+    monkeypatch, caplog
+):
+    def fake_load_dotenv(dotenv_path):
+        assert dotenv_path == ai_service.ENV_FILE
+        monkeypatch.setenv("GEMINI_API_KEY", " \t\n ")
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(ai_service, "load_dotenv", fake_load_dotenv)
+
+    with caplog.at_level(logging.WARNING):
+        assert ai_service.get_api_key() is None
+
+    assert "API key is not configured" in caplog.text
+
+
+def test_get_api_key_sanitizes_dotenv_value_error(monkeypatch, caplog):
+    sensitive_error = "PRIVATE_API_KEY PRIVATE_CONFIG_CONTENT"
+
+    def raise_value_error(dotenv_path):
+        assert dotenv_path == ai_service.ENV_FILE
+        raise ValueError(sensitive_error)
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(ai_service, "load_dotenv", raise_value_error)
+
+    with caplog.at_level(logging.ERROR):
+        assert ai_service.get_api_key() is None
+
+    assert "exception type ValueError" in caplog.text
+    assert sensitive_error not in caplog.text
+    assert "PRIVATE_API_KEY" not in caplog.text
 
 
 def test_analyze_ticket_returns_validated_response(monkeypatch):
@@ -94,6 +140,9 @@ def test_analyze_ticket_returns_validated_response(monkeypatch):
     monkeypatch.setattr(ai_service, "load_dotenv", unexpected_load_dotenv)
     monkeypatch.setattr(ai_service, "genai", type("FakeGenai", (), {"Client": FakeClient}))
     monkeypatch.setenv("GEMINI_API_KEY", api_key)
+    monkeypatch.setenv(
+        "GOOGLE_GEMINI_BASE_URL", "https://unintended-endpoint.invalid/"
+    )
 
     result = ai_service.analyze_ticket(issue)
 
@@ -101,9 +150,37 @@ def test_analyze_ticket_returns_validated_response(monkeypatch):
     assert calls["api_key"] == api_key
     assert isinstance(calls["http_options"], ai_service.types.HttpOptions)
     assert calls["http_options"].timeout == ai_service.GEMINI_REQUEST_TIMEOUT_MS
+    assert calls["http_options"].base_url == ai_service.GEMINI_API_BASE_URL
     assert calls["request"]["model"] == "gemini-3.5-flash-lite"
     assert calls["request"]["config"]["response_schema"] == ai_service.RESPONSE_SCHEMA
     assert issue in calls["request"]["contents"]
+
+
+def test_explicit_gemini_endpoint_overrides_environment_without_network(
+    monkeypatch,
+):
+    monkeypatch.setenv(
+        "GOOGLE_GEMINI_BASE_URL", "https://unintended-endpoint.invalid/"
+    )
+    client = ai_service.genai.Client(
+        api_key="mock-api-key",
+        http_options=ai_service.types.HttpOptions(
+            base_url=ai_service.GEMINI_API_BASE_URL,
+            timeout=ai_service.GEMINI_REQUEST_TIMEOUT_MS,
+        ),
+    )
+
+    try:
+        assert (
+            client._api_client._http_options.base_url
+            == ai_service.GEMINI_API_BASE_URL
+        )
+        assert (
+            client._api_client._http_options.timeout
+            == ai_service.GEMINI_REQUEST_TIMEOUT_MS
+        )
+    finally:
+        client.close()
 
 
 def test_analyze_ticket_returns_none_when_api_key_is_missing(monkeypatch, caplog):
