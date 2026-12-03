@@ -15,7 +15,7 @@ The current category rules map VPN issues to Network, Outlook issues to Software
 
 ### Optional AI behavior
 
-In `main.py --ai` mode, each valid ticket's issue description is sent to Gemini. If an API key is missing or an analysis fails validation or the API request fails, the application uses the rule-based result as a fallback. If the ticket's original priority is High and the rule-based suggestion is lower, fallback preserves the original High priority. The application reports the final result and continues; fallback does not make the application run fail.
+In `main.py --ai` mode, each valid ticket's issue description is sent to Gemini. If an API key is missing or an analysis fails validation or the API request fails, the application uses the rule-based result as a fallback. If the ticket's original priority is High and the rule-based suggestion is lower, fallback preserves the original High priority. This safeguard applies only to rule-based fallback; a successful AI prediction can still lower the original High priority, which is a limitation for production use. The application reports the final result and continues; fallback does not make the application run fail.
 
 The Gemini request uses a configured 10-second request timeout. This is a per-request timeout setting, not a guaranteed total execution deadline.
 
@@ -100,35 +100,46 @@ The evaluation reports:
 
 For AI evaluation, failed analyses are excluded from category, priority, and exact-match accuracy denominators. They count as missed predictions for priority recall and reduce AI coverage. Evaluation measures AI predictions directly, without rule-based fallback.
 
-### Verified rule-based results
+### Final Docker-based evaluation
 
-These are the verified results for the current 30-ticket synthetic evaluation dataset:
+The final evaluation was run on December 3, 2026, using `gemini-3.5-flash-lite`, all 30 synthetic evaluation tickets, and a five-second delay between AI requests.
 
-| Metric | Rule-based result |
-| --- | ---: |
-| Category accuracy | 14/30 (46.7%) |
-| Priority accuracy | 11/30 (36.7%) |
-| Exact-match accuracy | 5/30 (16.7%) |
-| High priority recall | 0/10 (0.0%) |
-| Medium priority recall | 10/10 (100.0%) |
-| Low priority recall | 1/10 (10.0%) |
+| Metric | Rule-based | Gemini AI |
+| --- | ---: | ---: |
+| Category accuracy | 14/30 (46.7%) | 30/30 (100.0%) |
+| Priority accuracy | 11/30 (36.7%) | 24/30 (80.0%) |
+| Exact-match accuracy | 5/30 (16.7%) | 24/30 (80.0%) |
+| High priority recall | 0/10 (0.0%) | 10/10 (100.0%) |
+| Medium priority recall | 10/10 (100.0%) | 5/10 (50.0%) |
+| Low priority recall | 1/10 (10.0%) | 9/10 (90.0%) |
+| Average analysis latency | 0.001 ms | 2749.725 ms |
+| AI coverage | Not applicable | 30/30 (100.0%) |
 
-### Historical AI measurements
+All 30 AI analyses succeeded, none failed, and the evaluation returned exit code 0. Of the six incorrect AI priority predictions, five were higher than expected and one was lower.
 
-The following Gemini results are retained from previously recorded local and Docker runs. They are historical measurements, not a new or final AI evaluation; no current AI recall values are reported. Results can vary between runs.
+### Historical AI observations
+
+Earlier local and Docker evaluations are retained here as historical observations; they are not the final results above. Results can vary between runs.
 
 | Previous run | Successful analyses | Category accuracy | Priority accuracy | Both labels correct | Average latency |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Local | 30/30 | 100% | 80% | 80% | Approximately 897 ms |
 | Docker | 29/30 | 100% | 86.2% | 86.2% | Approximately 844 ms |
 
-The historical Docker run included one HTTP 503 failure, so its accuracy denominator was 29 successful analyses.
+The earlier Docker run included one HTTP 503 failure; its accuracy denominator was 29 successful analyses.
 
 The dataset is small, synthetic, and was used during prompt development. These results are not evidence of production-level accuracy or generalization to real service desk tickets.
 
 ## Testing
 
-The automated suite currently has **110 passing pytest tests**. Tests use mocked API responses and clients to exercise application behavior without making live Gemini requests or consuming API quota.
+The automated suite currently has **114 passing pytest tests**. Tests use mocked API responses and clients to exercise application behavior without making live Gemini requests or consuming API quota.
+
+Verified pytest runs:
+
+| Environment | Result |
+| --- | --- |
+| Local | 114 passed in 1.27 seconds |
+| Docker | 114 passed in 0.92 seconds |
 
 Run tests locally:
 
@@ -137,6 +148,14 @@ python -m pytest -q
 ```
 
 Separate mocked development-script checks have also verified `gemini_demo.py` and `list_models.py`, including side-effect-free imports and API success and failure handling. These checks are separate from the pytest suite.
+
+Runtime checks on December 3, 2026 confirmed:
+
+- The rule-based application processed all four tickets and returned exit code 0.
+- AI mode without credentials processed all four tickets using rule-based fallback and returned exit code 0; the original High priority was preserved in fallback.
+- AI evaluation without credentials returned exit code 1.
+- A live Gemini application test completed four successful AI analyses, with zero fallbacks, one disagreement with rule-based results, and exit code 0.
+- The final live AI evaluation completed 30 analyses with zero failures and exit code 0; its metrics are shown above.
 
 ## Docker
 
@@ -165,6 +184,8 @@ docker run --rm ai-service-desk-assistant python -m pytest -q
 
 The image runs as a non-root user. Application logs are written inside the container; with `--rm`, the container and its local `app.log` are removed when it exits. Use an appropriately configured volume if logs need to persist.
 
+The Docker image built successfully. Runtime checks confirmed that the application runs as `appuser` (UID 10001) and can write application logs under that user. They also confirmed that `/app/.env` was absent and no API key was available without runtime credential injection. Passing `--env-file .env` made the API key available to the process without copying the `.env` file into the container. These are runtime checks, not a complete image-layer security audit.
+
 ## Security and privacy
 
 Current controls include:
@@ -173,6 +194,8 @@ Current controls include:
 - The Docker image runs as a non-root user.
 - Ticket inputs and AI responses are validated.
 - API failures are logged using a safe HTTP status code or exception type, rather than raw exception details.
+- API credentials are stripped of leading and trailing whitespace; whitespace-only values are treated as missing. Expected dotenv errors, including `ValueError`, are handled with logging limited to the exception type.
+- All three Gemini clients explicitly set the official Gemini Developer API endpoint (`https://generativelanguage.googleapis.com/`), preventing an inherited `GOOGLE_GEMINI_BASE_URL` from redirecting requests. The configured request timeout remains 10,000 milliseconds.
 
 Previously performed security checks are historical results, not guarantees of current security:
 
