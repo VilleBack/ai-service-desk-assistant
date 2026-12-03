@@ -159,7 +159,31 @@ Runtime checks on December 3, 2026 confirmed:
 
 ## Docker
 
-Docker is an alternative way to run the containerized application; it does not require installing Python or the project dependencies on the host. You still need Docker installed and running.
+Docker runs the application in a container without requiring Python, a virtual environment, or locally installed project dependencies.
+
+### Docker prerequisites
+
+- Install and start [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+- For this Windows setup, use Linux containers with Docker Desktop's WSL 2 backend. WSL 2 is specific to the Windows configuration described here, not a universal Docker requirement.
+- Ensure hardware virtualization is enabled.
+- Check WSL availability in PowerShell:
+
+  ```powershell
+  wsl --status
+  ```
+
+- If WSL is not installed, run the following in an administrator PowerShell, then restart Windows if required:
+
+  ```powershell
+  wsl --install --no-distribution
+  ```
+
+- Verify Docker installation:
+
+  ```powershell
+  docker --version
+  docker run --rm hello-world
+  ```
 
 Build the image:
 
