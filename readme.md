@@ -1,46 +1,47 @@
 # AI Service Desk Assistant
 
-A Python-based portfolio project that processes IT service desk tickets and compares two approaches to ticket classification and prioritization:
+A learning and portfolio project inspired by practical IT Service Desk work. It processes fictional support tickets and compares straightforward rule-based classification with optional Google Gemini analysis. The project was developed with AI-assisted software development using ChatGPT, GitHub Copilot, and Codex. It is a functional prototype, not a production-ready service.
 
-- Traditional rule-based analysis
-- Generative AI analysis using Google Gemini
+## What it does
 
-The project demonstrates how deterministic rules and a generative AI model handle the same fictional tickets.
+- Classifies ticket categories and suggests priorities using case-insensitive keyword rules.
+- Optionally asks Gemini (`gemini-3.5-flash-lite`) to return a category and priority as structured JSON.
+- Validates ticket inputs and AI responses, and logs API failures without logging raw exception messages.
+- Rule-based mode recommends an action based on the ticket's original priority; AI-assisted mode uses the final suggested priority. Issue descriptions are displayed in application output in both modes and sent to Gemini when AI analysis is performed. The application does not execute support actions or connect to a ticketing system.
 
-## Features
+### Rule-based classification
 
-- Rule-based category and priority analysis
-- Google Gemini AI integration using `gemini-3.5-flash-lite`
-- Automatic rule-based fallback when the API key is missing or AI analysis fails
-- Input ticket validation and AI response validation
-- Recommended support actions: rule-based mode uses the original ticket priority, while AI-assisted mode uses the final suggested priority
-- Logging and priority mismatch detection
-- Ticket counts, mismatch metrics and AI analysis metrics
-- Rule-based and AI evaluation against manually reviewed labels
+The current category rules map VPN issues to Network, Outlook issues to Software, laptop or mouse issues to Hardware, and other issues to Other. Priority rules classify “server is down” and “won't start” as High; “crashing” and “slow” as Medium; “mouse” as Low; and other cases as Medium. These keyword rules are intentionally simple and can produce incorrect results.
 
-## Architecture
+### Optional AI behavior
 
-- `main.py` loads `tickets.json`, validates tickets, runs rule-based or AI-assisted analysis, prints results, and writes application logs to `app.log`.
-- `ai_service.py` loads the API key, sends a structured ticket analysis request to Gemini, and validates the returned category and priority.
-- `evaluate.py` loads `evaluation_tickets.json`, evaluates rule-based predictions, optionally evaluates Gemini predictions, and supports an adjustable delay between AI requests.
-- `tickets.json` contains the ticket records used by the normal application.
-- `evaluation_tickets.json` contains 30 fictional tickets with manually reviewed category and priority labels.
-- `test_main.py`, `test_ai_service.py`, and `test_evaluate.py` contain the pytest unit tests. API calls are mocked, so unit tests do not require a real API key or external request.
+In `main.py --ai` mode, each valid ticket's issue description is sent to Gemini. If an API key is missing or an analysis fails validation or the API request fails, the application uses the rule-based result as a fallback. If the ticket's original priority is High and the rule-based suggestion is lower, fallback preserves the original High priority. The application reports the final result and continues; fallback does not make the application run fail.
 
-## Technologies
+The Gemini request uses a configured 10-second request timeout. This is a per-request timeout setting, not a guaranteed total execution deadline.
 
-- Python 3.13
-- Google Gemini API
-- Google Gen AI SDK
-- python-dotenv
-- pytest
-- Docker
-- Git
-- GitHub
+Tickets must be objects with a positive integer ID, a non-empty issue, an allowed priority, and an allowed status. Invalid individual tickets are skipped. Invalid input files, invalid JSON, or an invalid top-level ticket structure cause an error.
 
-## Local Installation
+## Project structure and technologies
 
-Windows PowerShell:
+- `main.py` loads and validates `tickets.json`, applies rule-based or optional AI analysis, prints results, and writes application logs to `app.log`.
+- `ai_service.py` resolves Gemini credentials, sends structured requests, validates responses, and safely logs API failures.
+- `evaluate.py` evaluates `evaluation_tickets.json` with rules and, optionally, AI. AI evaluation does not use rule-based fallback.
+- `gemini_demo.py` and `list_models.py` are standalone development scripts for a sample Gemini analysis and model listing.
+- `test_main.py`, `test_ai_service.py`, and `test_evaluate.py` contain the automated pytest suite.
+- `tickets.json` and `evaluation_tickets.json` contain fictional ticket data; the evaluation file has 30 labeled tickets.
+
+The project uses Python 3.13, the Google Gen AI SDK, `python-dotenv`, pytest, Docker, Git, and GitHub. Direct Python dependencies are pinned in `requirements.txt`; transitive dependencies are not fully locked.
+
+## Installation and configuration
+
+Prerequisites for local installation: Git and Python 3.13. In Windows PowerShell, clone the repository and enter the project directory:
+
+```powershell
+git clone https://github.com/VilleBack/ai-service-desk-assistant.git
+Set-Location ai-service-desk-assistant
+```
+
+If you plan to run the application directly with Python, create and activate a virtual environment, then install the dependencies. Docker users can skip this step; Docker instructions are below.
 
 ```powershell
 python -m venv .venv
@@ -48,141 +49,145 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-### Optional API key configuration
+The API key is optional for rule-based use and automated tests. `get_api_key()` checks the `GEMINI_API_KEY` environment variable first. If it is not set, it loads the project `.env` file. An environment variable therefore takes precedence over a value in `.env`.
 
-An API key is optional for rule-based mode and unit tests. To use Gemini AI, create `.env` from the example only if the file does not already exist:
+To use Gemini locally, create `.env` from the safe template only if you do not already have a `.env` file:
 
 ```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+if (-not (Test-Path .env)) {
+    Copy-Item .env.example .env
+}
+notepad .env
 ```
 
-Open `.env` and replace `your_api_key_here` with a valid Gemini API key:
+Replace the placeholder in `.env` with your own key:
 
 ```text
 GEMINI_API_KEY=your_api_key_here
 ```
 
-Without an API key, AI mode reports that AI analysis is unavailable and falls back to rule-based category and priority values.
+Do not commit `.env` or put API keys in source code. Git ignores environment files, and Docker excludes them from its build context. For Docker AI commands, pass the local file at runtime with `--env-file .env`; the key is not built into the image.
 
 ## Usage
 
-Run rule-based mode:
+Run the application in rule-based mode or with optional Gemini analysis:
 
 ```powershell
 python main.py
-```
-
-Run AI-assisted mode:
-
-```powershell
 python main.py --ai
 ```
 
-Run rule-based evaluation:
+Run rule-based evaluation or evaluate both rules and Gemini. AI evaluation waits five seconds between requests by default; `--delay` can set another non-negative delay in seconds:
 
 ```powershell
 python evaluate.py
+python evaluate.py --ai
+python evaluate.py --ai --delay 2
 ```
 
-Run both rule-based and AI evaluation with a five-second delay between AI requests:
+The application returns exit code 0 after processing tickets, including when it uses rule-based fallback. It returns 1 for unrecoverable ticket-file or top-level input errors. Evaluation returns 1 for an invalid dataset, a missing API key when `--ai` is requested, or when all AI analyses fail. An AI evaluation with at least one valid AI response returns 0; rule-based evaluation returns 0 for a valid dataset.
+
+## Evaluation metrics and results
+
+The evaluation reports:
+
+- **Category accuracy:** correctly predicted categories divided by valid predictions.
+- **Priority accuracy:** correctly predicted priorities divided by valid predictions.
+- **Exact-match accuracy:** predictions with both category and priority correct divided by valid predictions.
+- **Per-priority recall:** tickets correctly assigned each expected priority divided by all tickets with that expected priority. A priority with no expected tickets is reported as N/A.
+- **AI coverage:** valid AI predictions divided by all attempted AI analyses.
+- **Average analysis latency:** total time spent inside the individual analysis calls divided by attempts. The configured delay between AI requests is excluded.
+
+For AI evaluation, failed analyses are excluded from category, priority, and exact-match accuracy denominators. They count as missed predictions for priority recall and reduce AI coverage. Evaluation measures AI predictions directly, without rule-based fallback.
+
+### Verified rule-based results
+
+These are the verified results for the current 30-ticket synthetic evaluation dataset:
+
+| Metric | Rule-based result |
+| --- | ---: |
+| Category accuracy | 14/30 (46.7%) |
+| Priority accuracy | 11/30 (36.7%) |
+| Exact-match accuracy | 5/30 (16.7%) |
+| High priority recall | 0/10 (0.0%) |
+| Medium priority recall | 10/10 (100.0%) |
+| Low priority recall | 1/10 (10.0%) |
+
+### Historical AI measurements
+
+The following Gemini results are retained from previously recorded local and Docker runs. They are historical measurements, not a new or final AI evaluation; no current AI recall values are reported. Results can vary between runs.
+
+| Previous run | Successful analyses | Category accuracy | Priority accuracy | Both labels correct | Average latency |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Local | 30/30 | 100% | 80% | 80% | Approximately 897 ms |
+| Docker | 29/30 | 100% | 86.2% | 86.2% | Approximately 844 ms |
+
+The historical Docker run included one HTTP 503 failure, so its accuracy denominator was 29 successful analyses.
+
+The dataset is small, synthetic, and was used during prompt development. These results are not evidence of production-level accuracy or generalization to real service desk tickets.
+
+## Testing
+
+The automated suite currently has **110 passing pytest tests**. Tests use mocked API responses and clients to exercise application behavior without making live Gemini requests or consuming API quota.
+
+Run tests locally:
 
 ```powershell
-python evaluate.py --ai --delay 5
+python -m pytest -q
 ```
+
+Separate mocked development-script checks have also verified `gemini_demo.py` and `list_models.py`, including side-effect-free imports and API success and failure handling. These checks are separate from the pytest suite.
 
 ## Docker
 
-Build the Docker image:
+Docker is an alternative way to run the containerized application; it does not require installing Python or the project dependencies on the host. You still need Docker installed and running.
+
+Build the image:
 
 ```powershell
 docker build -t ai-service-desk-assistant .
 ```
 
-Run rule-based mode:
+Run the rule-based application, AI application, or evaluations:
 
 ```powershell
 docker run --rm ai-service-desk-assistant
-```
-
-Run AI mode using the local `.env` file:
-
-```powershell
 docker run --rm --env-file .env ai-service-desk-assistant python main.py --ai
-```
-
-Run rule-based evaluation:
-
-```powershell
 docker run --rm ai-service-desk-assistant python evaluate.py
-```
-
-Run both rule-based and AI evaluation with a five-second delay:
-
-```powershell
 docker run --rm --env-file .env ai-service-desk-assistant python evaluate.py --ai --delay 5
 ```
 
-Run unit tests inside the container:
+Run the automated tests in the image:
 
 ```powershell
-docker run --rm ai-service-desk-assistant python -m pytest -v
+docker run --rm ai-service-desk-assistant python -m pytest -q
 ```
 
-Because the container is run with `--rm`, `app.log` is not persisted after the container is removed.
+The image runs as a non-root user. Application logs are written inside the container; with `--rm`, the container and its local `app.log` are removed when it exits. Use an appropriately configured volume if logs need to persist.
 
-## Evaluation Results
+## Security and privacy
 
-The evaluation dataset contains 30 fictional tickets that were manually reviewed during development.
+Current controls include:
 
-| Metric | Rule-based | Gemini AI (local) | Gemini AI (Docker) |
-| --- | ---: | ---: | ---: |
-| Successful analyses | 30/30 | 30/30 | 29/30 |
-| Category accuracy | 46.7% | 100% | 100% |
-| Priority accuracy | 36.7% | 80% | 86.2% |
-| Both category and priority correct | 16.7% | 80% | 86.2% |
-| Average analysis latency | 0.002 ms | Approximately 897 ms | Approximately 844 ms |
+- `.gitignore` excludes `.env` and other environment files except `.env.example`; `.dockerignore` excludes environment files from the build context. The application reads the key at runtime from the environment or local `.env`.
+- The Docker image runs as a non-root user.
+- Ticket inputs and AI responses are validated.
+- API failures are logged using a safe HTTP status code or exception type, rather than raw exception details.
 
-The Docker AI evaluation produced one HTTP 503 failure, so Gemini AI accuracy for Docker is calculated using the 29 successful requests as the denominator. The local AI accuracy uses all 30 successful requests. AI accuracy results may vary between runs because external API behaviour and model responses can change.
+Previously performed security checks are historical results, not guarantees of current security:
 
-Average analysis latency excludes the configured delay between AI requests. The dataset is small, synthetic and was used during prompt development. These observed results do not demonstrate general or production accuracy.
+- Gitleaks detected no secrets in the locally scanned Git history.
+- `pip-audit` detected no known vulnerabilities in the dependency resolution scanned at that time.
+- A previous Trivy image scan reduced High-severity findings from 59 to 54 and reported zero Critical findings. The remaining findings were not fully resolved; the image should not be considered vulnerability-free.
 
-## Testing
+Do not use confidential, personal, or real customer ticket data without appropriate authorization and privacy controls. Ticket text may contain prompt injection attempts; treat AI output as untrusted and require human review before acting on recommendations.
 
-The project contains 93 automated pytest tests. All 93 tests passed both locally and inside Docker.
+## Limitations and future work
 
-Run the local unit tests:
-
-```powershell
-python -m pytest -v
-```
-
-External Gemini API calls are mocked in unit tests, so tests cover application behaviour without sending real API requests or requiring an API key.
-
-## Security
-
-- Gemini API keys are read from environment variables and the local `.env` file.
-- `.gitignore` excludes virtual environments, caches, log files and environment files.
-- `.env.example` provides a safe template for local configuration.
-- `.dockerignore` excludes local and sensitive files from Docker build contexts.
-- The Docker image runs as a dedicated non-root user.
-- Ticket data and Gemini JSON responses are validated before use.
-- API errors are logged using a status code or exception type, without raw API error details.
-
-This project has not undergone a complete security audit.
-
-## Limitations and Future Improvements
-
-- The evaluation dataset is small and synthetic.
+- The evaluation set is small and synthetic, and rule-based keyword matching is limited.
 - Priority labels can be subjective and may vary between reviewers.
-- AI responses can vary between runs and are not guaranteed to be deterministic.
-- The application depends on an external API and can be affected by outages or rate limits.
-- Token usage and cost tracking are not currently implemented.
-- Future versions could explore AI agents and tool use.
-- Retrieval-Augmented Generation (RAG) could improve responses by supplying relevant internal documentation.
-- AWS deployment is outside the current project scope.
-
-## Project Status
-
-This is a functional portfolio prototype under development. It is not production-ready.
-
-All tickets in the project are fictional.
+- AI output can vary; Gemini availability, rate limits, and request delays affect use.
+- There is no production deployment or production validation.
+- Token usage and API cost tracking are not implemented.
+- Direct Python dependencies are pinned, but transitive dependencies are not fully locked. The Docker base image uses a mutable tag and system packages are not locked, so builds may not be fully reproducible.
+- Retrieval-Augmented Generation (RAG), AI agents, and cloud deployment are possible future improvements; they are not implemented features.
